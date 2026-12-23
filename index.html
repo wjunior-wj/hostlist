@@ -102,6 +102,26 @@ dialog h3{margin:0 0 12px;font-size:17px}
 .proj .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin:10px 0 0 10px;padding-left:12px;border-left:2px solid var(--line);align-items:start}
 .addsp{border:1.5px dashed var(--line);background:none;border-radius:12px;padding:14px;color:var(--muted);cursor:pointer;text-align:left}
 .addsp:hover{border-color:var(--muted);color:var(--ink)}
+.ttl{color:inherit;text-decoration:none}
+a.ttl:hover{text-decoration:underline}
+.meet{color:var(--muted);text-decoration:none;opacity:.4;padding:0 4px;font-size:14px;font-weight:400}
+.col h2:hover .meet,.meet:focus-visible{opacity:1}
+.projhw{display:flex;gap:8px;align-items:stretch}
+.projhw .projh{flex:1;min-width:0}
+.meetb{display:flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:0 14px;color:var(--muted);text-decoration:none;font-size:13px;white-space:nowrap}
+.meetb:hover{color:var(--ink);border-color:var(--muted)}
+body.foco .tabs,body.foco #userBox,body.foco #addForm,body.foco #q,body.foco #fPessoa,body.foco #fProjeto{display:none}
+body.foco{font-size:17px}
+body.foco .wrap{max-width:1040px}
+body.foco .ti{font-size:17.5px}
+body.foco .de{font-size:14.5px}
+body.foco .chip{font-size:13px}
+.fh{font-size:30px;font-weight:700;letter-spacing:-.02em;margin:22px 0 10px;line-height:1.15}
+.fh small{display:block;font-size:15px;font-weight:500;color:var(--muted);letter-spacing:0;margin-bottom:4px}
+.foco-one{margin:0 0 48px}
+.foco-one .col{padding:16px 20px 12px}
+#focoBack{display:none}
+body.foco #focoBack{display:inline}
 .ren{background:none;border:0;color:var(--muted);cursor:pointer;opacity:.35;padding:0 4px;font-size:13px}
 .col h2:hover .ren,.ren:focus-visible{opacity:1}
 .drop-ind{height:3px;background:var(--accent);border-radius:2px;margin:-1px 0}
@@ -123,6 +143,7 @@ dialog h3{margin:0 0 12px;font-size:17px}
       </div>
       <div class="spacer"></div>
       <span id="userBox"></span>
+      <a id="focoBack" class="link" href="./">Abrir o Hostlist completo</a>
     </div>
     <div class="bar">
       <input type="search" id="q" placeholder="Buscar tarefa, pessoa, projeto…">
@@ -198,6 +219,26 @@ dialog h3{margin:0 0 12px;font-size:17px}
   var pendingDel=new Map(),lastDel=null,dragId=null,needRender=false,meuNome='',subprodutos=new Map();
   var fechados=new Set();try{fechados=new Set(JSON.parse(localStorage.getItem('hl_fechados')||'[]'));}catch(e){}
   var view=localStorage.getItem('hl_view')||'projeto';
+  // modo reunião: ?foco=sp-<id> (subproduto) | ger-<projeto> (Geral) | proj-<projeto> | pes-<pessoa>
+  var FOCO=(function(){var m=(new URLSearchParams(location.search).get('foco')||'').match(/^(sp|ger|proj|pes)-(.+)$/);return m?{t:m[1],v:m[2]}:null;})();
+  if(FOCO){view=FOCO.t==='pes'?'pessoa':'projeto';document.body.classList.add('foco');document.querySelector('.brand small').textContent='Modo reunião';}
+  function focoUrl(id){return location.pathname+'?foco='+encodeURIComponent(id);}
+  function meetLink(id){return FOCO?'':'<a class="meet" href="'+esc(focoUrl(id))+'" target="_blank" rel="noopener" title="Abrir só este card numa guia nova, para reunião" aria-label="Abrir em modo reunião">⤢</a>';}
+  function titleLink(id,html){return FOCO||!id?html:'<a class="ttl" href="'+esc(focoUrl(id))+'" target="_blank" rel="noopener" title="Abrir em modo reunião (guia nova)">'+html+'</a>';}
+  function focoMatch(t){
+    var v=FOCO.v;
+    if(FOCO.t==='sp')return spOf(t)===+v;
+    if(FOCO.t==='ger'){if(v==='0'){var pp=projetos.get(t.projeto_id);return !pp||pp.arquivado;}return t.projeto_id===+v&&spOf(t)==null;}
+    if(FOCO.t==='proj')return t.projeto_id===+v;
+    return norm(t.responsavel)===v||norm(t.criado_por_nome)===v;
+  }
+  function focoNomes(){ // [linha pequena, título]
+    var v=FOCO.v,p;
+    if(FOCO.t==='sp'){var s=subprodutos.get(+v);if(!s)return null;p=projetos.get(s.projeto_id);return [p?p.nome:'',s.nome];}
+    if(FOCO.t==='ger'){if(v==='0')return ['','Sem projeto'];p=projetos.get(+v);return p?[p.nome,'Geral']:null;}
+    if(FOCO.t==='proj'){p=projetos.get(+v);return p?['',p.nome]:null;}
+    var n=pessoas().find(function(x){return norm(x)===v;});return ['Tarefas de',n||v];
+  }
   var $=function(id){return document.getElementById(id);};
 
   // ---------- utilidades ----------
@@ -386,6 +427,7 @@ dialog h3{margin:0 0 12px;font-size:17px}
     var q=norm($('q').value),st=$('status').value,fpe=$('fPessoa').value,fpr=$('fProjeto').value;
     var arq=st==='arquivo';
     var all=Array.from(tarefas.values()).filter(function(t){return !pendingDel.has(t.id)&&isArchived(t)===arq;});
+    if(FOCO)all=all.filter(focoMatch);
     var base=all.filter(function(t){
       if(fpe==='none'?cleanName(t.responsavel):fpe&&norm(t.responsavel)!==fpe&&norm(t.criado_por_nome)!==fpe)return false;
       if(fpr==='none'?t.projeto_id:fpr&&String(t.projeto_id)!==fpr)return false;
@@ -397,19 +439,33 @@ dialog h3{margin:0 0 12px;font-size:17px}
     var shown=base.filter(function(t){return st==='todas'||arq||(st==='pend'&&!t.feito)||(st==='feitas'&&t.feito)||(st==='atras'&&isLate(t));});
 
     var groups=[],filtrando=!!(q||fpe||fpr);
-    function cardHtml(g,gAll,gShow,lim,ren){
+    function cardHtml(g,gAll,gShow,lim,ren,fid){
       var gd=gAll.filter(function(t){return t.feito;}).length,pct=gAll.length?Math.round(gd*100/gAll.length):0;
       var l=expanded[g.key]?1e9:lim,list=gShow.slice(0,l).map(function(t){return taskHtml(t,q,null);}).join('');
       var vazio='<div class="empty" style="padding:6px 0">'+(st==='pend'&&gAll.length?'Nada pendente.':arq?'Nada arquivado.':'Nenhuma tarefa.')+'</div>';
-      return '<section class="col" data-col="'+esc(g.key)+'"><h2><span>'+hl(g.label,q)+(ren?'<button type="button" class="ren" data-rensp="'+ren+'" title="Renomear ou arquivar" aria-label="Renomear ou arquivar subproduto">✎</button>':'')+'</span><em>'+gd+'/'+gAll.length+'</em></h2><div class="prog"><i style="width:'+pct+'%"></i></div>'+
+      return '<section class="col" data-col="'+esc(g.key)+'"><h2><span>'+titleLink(fid,hl(g.label,q))+meetLink(fid)+(ren&&!FOCO?'<button type="button" class="ren" data-rensp="'+ren+'" title="Renomear ou arquivar" aria-label="Renomear ou arquivar subproduto">✎</button>':'')+'</span><em>'+gd+'/'+gAll.length+'</em></h2><div class="prog"><i style="width:'+pct+'%"></i></div>'+
         '<div data-sub="resp">'+(list||vazio)+'</div>'+
         (gShow.length>l?'<button class="more" data-more="'+esc(g.key)+'">Ver mais '+(gShow.length-l)+'</button>':'')+
         '<form class="quick" data-group="'+esc(g.key)+'"><input type="text" maxlength="300" placeholder="+ Tarefa em '+esc(g.ph||g.label)+'"></form></section>';
+    }
+    if(FOCO){
+      var nm=focoNomes();
+      document.title=(nm?nm[1]+' · ':'')+'Reunião · Hostlist';
+      if(!nm){$('board').className='foco-one';$('board').innerHTML='<div class="empty">Este card não existe mais (pode ter sido renomeado de projeto ou arquivado). <a href="./">Abrir o Hostlist completo</a></div>';$('board')._groups=[];return;}
+      var head='<div class="fh">'+(nm[0]?'<small>'+esc(nm[0])+'</small>':'')+esc(nm[1])+'</div>';
+      if(FOCO.t==='sp'||FOCO.t==='ger'){
+        var fsp=FOCO.t==='sp'?+FOCO.v:null,fpid=fsp?subprodutos.get(fsp).projeto_id:(+FOCO.v||null);
+        var fg={key:'foco',label:nm[1],ph:nm[1],proj:fpid,sp:fsp,match:focoMatch};
+        $('board').className='foco-one';
+        $('board').innerHTML=head+cardHtml(fg,base,shown.slice().sort(sortTasks),1e9,null,null);
+        $('board')._groups=[fg];return;
+      }
     }
     if(view==='projeto'){
       // projeto = bloco que abre e fecha; subprodutos = cards de tarefas dentro dele
       var blocos=projList().map(function(p){return {key:'p'+p.id,label:p.nome,proj:p.id,match:function(t){return t.projeto_id===p.id;}};});
       blocos.push({key:'p0',label:'Sem projeto',proj:null,match:function(t){return !t.projeto_id||!projetos.has(t.projeto_id)||projetos.get(t.projeto_id).arquivado;}});
+      if(FOCO)blocos=blocos.filter(function(b){return b.proj===+FOCO.v;});
       var bh='';
       blocos.forEach(function(b){
         var bAll=base.filter(b.match),bShow=shown.filter(b.match);
@@ -419,31 +475,32 @@ dialog h3{margin:0 0 12px;font-size:17px}
         var geral={ph:b.label,key:b.key+'s0',label:subs.length?'Geral':(b.proj?'Tarefas':'Sem projeto'),proj:b.proj,sp:null,match:function(t){return spOf(t)==null;}};
         groups.push(geral);
         var bd=bAll.filter(function(t){return t.feito;}).length,bp=bAll.length?Math.round(bd*100/bAll.length):0;
-        var aberto=filtrando||!fechados.has(b.key);
-        bh+='<div class="proj"><button type="button" class="projh" data-tog="'+esc(b.key)+'" data-col="'+esc(geral.key)+'" aria-expanded="'+aberto+'"><span class="caret">▾</span><span class="nm">'+hl(b.label,q)+'</span><em>'+(bAll.length-bd)+' pendentes · '+bd+'/'+bAll.length+' feitas'+(subs.length?' · '+subs.length+' subprodutos':'')+'</em><span class="bar2"><i style="width:'+bp+'%"></i></span></button>';
+        var aberto=!!FOCO||filtrando||!fechados.has(b.key);
+        bh+='<div class="proj"><div class="projhw"><button type="button" class="projh"'+(FOCO?'':' data-tog="'+esc(b.key)+'"')+' data-col="'+esc(geral.key)+'" aria-expanded="'+aberto+'"><span class="caret">▾</span><span class="nm">'+hl(b.label,q)+'</span><em>'+(bAll.length-bd)+' pendentes · '+bd+'/'+bAll.length+' feitas'+(subs.length?' · '+subs.length+' subprodutos':'')+'</em><span class="bar2"><i style="width:'+bp+'%"></i></span></button>'+(FOCO||!b.proj?'':'<a class="meetb" href="'+esc(focoUrl('proj-'+b.proj))+'" target="_blank" rel="noopener" title="Abrir só este projeto numa guia nova, para reunião">⤢ Reunião</a>')+'</div>';
         if(aberto){
           var cards='',gA=bAll.filter(geral.match),gS=bShow.filter(geral.match).sort(sortTasks);
-          if(!subs.length||(filtrando?gS.length:gA.length))cards+=cardHtml(geral,gA,gS,subs.length?8:12,null);
+          if(!subs.length||(filtrando?gS.length:gA.length))cards+=cardHtml(geral,gA,gS,FOCO?1e9:(subs.length?8:12),null,'ger-'+(b.proj||0));
           subs.forEach(function(s){
             var g={key:b.key+'s'+s.id,label:s.nome,proj:b.proj,sp:s.id,match:function(t){return spOf(t)===s.id;}};
             groups.push(g);
             var cA=bAll.filter(g.match),cS=bShow.filter(g.match).sort(sortTasks);
             if(filtrando&&!cS.length)return;
-            cards+=cardHtml(g,cA,cS,8,s.id);
+            cards+=cardHtml(g,cA,cS,FOCO?1e9:8,s.id,'sp-'+s.id);
           });
-          if(b.proj&&!filtrando)cards+='<button type="button" class="addsp" data-addsp="'+b.proj+'">+ Novo subproduto em '+esc(b.label)+'</button>';
+          if(b.proj&&!filtrando&&!FOCO)cards+='<button type="button" class="addsp" data-addsp="'+b.proj+'">+ Novo subproduto em '+esc(b.label)+'</button>';
           bh+='<div class="grid">'+cards+'</div>';
         }
         bh+='</div>';
       });
       $('board').className='blocks';
-      $('board').innerHTML=bh||'<div class="empty">'+(tarefas.size?'Nada encontrado com esses filtros.':'Nenhuma tarefa ainda. Use o campo "Nova tarefa…" acima para começar.')+'</div>';
+      $('board').innerHTML=(FOCO?'':'')+(bh||'<div class="empty">'+(tarefas.size?'Nada encontrado com esses filtros.':'Nenhuma tarefa ainda. Use o campo "Nova tarefa…" acima para começar.')+'</div>');
       $('board')._groups=groups;
       return;
     }else{
       pessoas().forEach(function(n){var k=norm(n);groups.push({key:'u'+k,label:n,resp:n,k:k,match:function(t){return norm(t.responsavel)===k;},
         criou:function(t){return norm(t.criado_por_nome)===k&&norm(t.responsavel)!==k;}});});
       groups.push({key:'u0',label:'Sem responsável',resp:'',match:function(t){return !cleanName(t.responsavel);}});
+      if(FOCO)groups=groups.filter(function(g){return g.k===FOCO.v;});
     }
     function projRank(t){var p=projetos.get(t.projeto_id);return p&&!p.arquivado?p.ordem:1e9;}
     function byProj(a,b){return projRank(a)-projRank(b)||((a.projeto_id||0)-(b.projeto_id||0))||sortTasks(a,b);}
@@ -467,16 +524,16 @@ dialog h3{margin:0 0 12px;font-size:17px}
       if(!gShow.length&&!cShow.length&&(q||fpe||fpr))return;
       var gd=gAll.filter(function(t){return t.feito;}).length,pct=gAll.length?Math.round(gd*100/gAll.length):0;
       var ctx=view==='pessoa'?{k:g.k,sub:'resp'}:null;
-      var lim=expanded[g.key]?1e9:12,list=comSeparadores(gShow.slice(0,lim),gShow,ctx);
+      var lim=FOCO||expanded[g.key]?1e9:12,list=comSeparadores(gShow.slice(0,lim),gShow,ctx);
       var vazio='<div class="empty" style="padding:6px 0">'+(st==='pend'&&gAll.length?'Nada pendente.':arq?'Nada arquivado.':'Nenhuma tarefa.')+'</div>';
       var sub=view==='pessoa'&&g.criou;
-      html+='<section class="col" data-col="'+esc(g.key)+'"><h2><span>'+hl(g.label,q)+'</span><em>'+gd+'/'+gAll.length+'</em></h2><div class="prog"><i style="width:'+pct+'%"></i></div>'+
+      html+='<section class="col" data-col="'+esc(g.key)+'"><h2><span>'+titleLink(g.k?'pes-'+g.k:null,hl(g.label,q))+(g.k?meetLink('pes-'+g.k):'')+'</span><em>'+gd+'/'+gAll.length+'</em></h2><div class="prog"><i style="width:'+pct+'%"></i></div>'+
         (sub?'<div class="subh">Responsável</div>':'')+
         '<div data-sub="resp">'+(list||vazio)+'</div>'+
         (gShow.length>lim?'<button class="more" data-more="'+esc(g.key)+'">Ver mais '+(gShow.length-lim)+'</button>':'')+
         '<form class="quick" data-group="'+esc(g.key)+'"><input type="text" maxlength="300" placeholder="+ Tarefa '+(view==='pessoa'?'para ':'em ')+esc(g.label)+'"></form>';
       if(sub&&cShow.length){
-        var ck=g.key+'#c',cl=expanded[ck]?1e9:8;
+        var ck=g.key+'#c',cl=FOCO||expanded[ck]?1e9:8;
         html+='<div class="subh">Pediu para outros <em>'+cShow.length+'</em></div><div data-sub="criadas">'+comSeparadores(cShow.slice(0,cl),cShow,{k:g.k,sub:'criadas'})+'</div>'+
           (cShow.length>cl?'<button class="more" data-more="'+esc(ck)+'">Ver mais '+(cShow.length-cl)+'</button>':'');
       }
@@ -631,7 +688,7 @@ dialog h3{margin:0 0 12px;font-size:17px}
   function setView(v){view=v;localStorage.setItem('hl_view',v);document.querySelectorAll('.tabs button').forEach(function(b){b.setAttribute('aria-selected',String(b.dataset.view===v));});render();}
   document.querySelectorAll('.tabs button').forEach(function(b){b.onclick=function(){setView(b.dataset.view);};});
   ['q','status','fPessoa','fProjeto'].forEach(function(id){$(id).addEventListener(id==='q'?'input':'change',render);});
-  setView(view);
+  if(FOCO)render();else setView(view);
   setInterval(function(){if(session)render();},60000); // vira "atrasada" na troca do dia
 
   sb.auth.getSession().then(function(r){var s=r.data&&r.data.session;if(s)afterLogin(s);else showLogin();});
