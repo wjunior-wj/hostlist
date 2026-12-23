@@ -76,6 +76,17 @@ dialog h3{margin:0 0 12px;font-size:17px}
 #authOv .msg.e{color:var(--late)}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:200}
 .toast.on{opacity:1}
+.del{flex:none;background:none;border:0;padding:2px 4px;margin-top:1px;cursor:pointer;color:var(--muted);opacity:.35;border-radius:5px;line-height:0}
+.task:hover .del,.del:focus-visible{opacity:1}
+.del:hover{color:var(--late);background:var(--late-soft)}
+@media (hover:none){.del{opacity:.7}}
+.task[draggable=true]{cursor:grab}
+.task.dragging{opacity:.4}
+.col.drop{outline:2px dashed var(--accent);outline-offset:2px}
+.drop-ind{height:3px;background:var(--accent);border-radius:2px;margin:-1px 0}
+.undo{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 8px 8px 16px;border-radius:8px;font-size:14px;display:none;align-items:center;gap:12px;z-index:210;box-shadow:0 4px 14px rgba(0,0,0,.2)}
+.undo.on{display:flex}
+.undo button{background:none;border:1px solid currentColor;color:inherit;border-radius:6px;padding:4px 10px;cursor:pointer;font-weight:600}
 .live{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--muted);margin-right:5px;vertical-align:1px}
 .live.on{background:var(--accent)}
 </style>
@@ -99,6 +110,7 @@ dialog h3{margin:0 0 12px;font-size:17px}
         <option value="todas">Todas</option>
         <option value="feitas">Feitas</option>
         <option value="atras">Atrasadas</option>
+        <option value="arquivo">Arquivadas (feitas há mais de 7 dias)</option>
       </select>
       <select id="fPessoa"><option value="">Todas as pessoas</option></select>
       <select id="fProjeto"><option value="">Todos os projetos</option></select>
@@ -146,6 +158,7 @@ dialog h3{margin:0 0 12px;font-size:17px}
 </dialog>
 
 <div class="toast" id="toast" role="status"></div>
+<div class="undo" id="undo" role="status"><span id="undoTxt">Tarefa apagada</span><button type="button" id="undoBtn">Desfazer</button></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
@@ -156,6 +169,7 @@ dialog h3{margin:0 0 12px;font-size:17px}
   var NEW_PROJ='__novo__';
   var sb=window.supabase.createClient(SUPA_URL,SUPA_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
   var session=null,me='',tarefas=new Map(),projetos=new Map(),channel=null,editing=null,expanded={};
+  var pendingDel=new Map(),lastDel=null,dragId=null,needRender=false;
   var view=localStorage.getItem('hl_view')||'projeto';
   var $=function(id){return document.getElementById(id);};
 
@@ -172,6 +186,8 @@ dialog h3{margin:0 0 12px;font-size:17px}
     var txt=d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
     if(diff===0)return 'hoje';if(diff===1)return 'amanhã';if(diff===-1)return 'ontem';return txt;}
   function isLate(t){var d=parseDate(t.prazo);return !t.feito&&d&&d<today();}
+  var ARQUIVA_MS=7*864e5; // feitas há mais de 7 dias saem do quadro (continuam no banco)
+  function isArchived(t){return !!(t.feito&&t.feito_em&&Date.now()-Date.parse(t.feito_em)>ARQUIVA_MS);}
   function isSoon(t){var d=parseDate(t.prazo);if(!d||t.feito)return false;var diff=(d-today())/864e5;return diff>=0&&diff<=2;}
   function fmtWhen(iso){if(!iso)return '';return new Date(iso).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});}
   function who(e){return e?String(e).split('@')[0]:'?';}
@@ -214,7 +230,8 @@ dialog h3{margin:0 0 12px;font-size:17px}
     if(channel)sb.removeChannel(channel);
     channel=sb.channel('hostlist')
       .on('postgres_changes',{event:'*',schema:'public',table:'hl_tarefas'},function(p){
-        if(p.eventType==='DELETE')tarefas.delete(p.old.id);else tarefas.set(p.new.id,p.new);render();})
+        if(p.eventType==='DELETE'){tarefas.delete(p.old.id);var pd=pendingDel.get(p.old.id);if(pd){clearTimeout(pd);pendingDel.delete(p.old.id);}}
+        else tarefas.set(p.new.id,p.new);render();})
       .on('postgres_changes',{event:'*',schema:'public',table:'hl_projetos'},function(p){
         if(p.eventType==='DELETE')projetos.delete(p.old.id);else projetos.set(p.new.id,p.new);fillSelects();render();})
       .subscribe(function(st){
@@ -258,7 +275,7 @@ dialog h3{margin:0 0 12px;font-size:17px}
   function sortTasks(a,b){
     if(a.feito!==b.feito)return a.feito?1:-1;
     if(a.feito)return String(b.feito_em||'').localeCompare(String(a.feito_em||''));
-    var da=a.prazo||'9999',db=b.prazo||'9999';if(da!==db)return da<db?-1:1;
+    var oa=a.ordem==null?Infinity:a.ordem,ob=b.ordem==null?Infinity:b.ordem;if(oa!==ob)return oa<ob?-1:1;
     return a.id-b.id;
   }
   function taskHtml(t,q){
@@ -267,13 +284,16 @@ dialog h3{margin:0 0 12px;font-size:17px}
     else chips+=t.responsavel?'<span class="chip">'+hl(t.responsavel,q)+'</span>':'<span class="chip">sem responsável</span>';
     if(t.prazo)chips+='<span class="chip'+(isLate(t)?' late':isSoon(t)?' soon':'')+'">'+(isLate(t)?'atrasada · ':'')+esc(fmtPrazo(t.prazo))+'</span>';
     if(t.feito&&t.feito_por)chips+='<span class="chip">feita por '+esc(who(t.feito_por))+'</span>';
-    return '<div class="task'+(t.feito?' done':'')+'"><input type="checkbox" class="chk" data-id="'+t.id+'"'+(t.feito?' checked':'')+' aria-label="Marcar como feita">'+
-      '<div class="body" data-edit="'+t.id+'"><div class="ti">'+hl(t.titulo,q)+'</div>'+(t.detalhe?'<div class="de">'+hl(t.detalhe,q)+'</div>':'')+'<div class="meta">'+chips+'</div></div></div>';
+    return '<div class="task'+(t.feito?' done':'')+'" draggable="true" data-id="'+t.id+'"><input type="checkbox" class="chk" data-id="'+t.id+'"'+(t.feito?' checked':'')+' aria-label="Marcar como feita">'+
+      '<div class="body" data-edit="'+t.id+'"><div class="ti">'+hl(t.titulo,q)+'</div>'+(t.detalhe?'<div class="de">'+hl(t.detalhe,q)+'</div>':'')+'<div class="meta">'+chips+'</div></div>'+
+      '<button type="button" class="del" data-del="'+t.id+'" title="Apagar tarefa" aria-label="Apagar tarefa"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></svg></button></div>';
   }
   function render(){
     if(!session)return;
+    if(dragId){needRender=true;return;} // não redesenha no meio de um arraste
     var q=norm($('q').value),st=$('status').value,fpe=$('fPessoa').value,fpr=$('fProjeto').value;
-    var all=Array.from(tarefas.values());
+    var arq=st==='arquivo';
+    var all=Array.from(tarefas.values()).filter(function(t){return !pendingDel.has(t.id)&&isArchived(t)===arq;});
     var base=all.filter(function(t){
       if(fpe==='none'?cleanName(t.responsavel):fpe&&norm(t.responsavel)!==fpe)return false;
       if(fpr==='none'?t.projeto_id:fpr&&String(t.projeto_id)!==fpr)return false;
@@ -282,7 +302,7 @@ dialog h3{margin:0 0 12px;font-size:17px}
     });
     var tot=base.length,done=base.filter(function(t){return t.feito;}).length,late=base.filter(isLate).length;
     $('stats').innerHTML='<span><b>'+(tot-done)+'</b> pendentes</span><span class="late"><b>'+late+'</b> atrasadas</span><span><b>'+done+'</b> feitas</span><span><b>'+(tot?Math.round(done*100/tot):0)+'%</b> concluído</span>';
-    var shown=base.filter(function(t){return st==='todas'||(st==='pend'&&!t.feito)||(st==='feitas'&&t.feito)||(st==='atras'&&isLate(t));});
+    var shown=base.filter(function(t){return st==='todas'||arq||(st==='pend'&&!t.feito)||(st==='feitas'&&t.feito)||(st==='atras'&&isLate(t));});
 
     var groups=[];
     if(view==='projeto'){
@@ -300,8 +320,8 @@ dialog h3{margin:0 0 12px;font-size:17px}
       if(view==='pessoa'&&!gAll.length)return;
       var gd=gAll.filter(function(t){return t.feito;}).length,pct=gAll.length?Math.round(gd*100/gAll.length):0;
       var lim=expanded[g.key]?1e9:12,list=gShow.slice(0,lim).map(function(t){return taskHtml(t,q);}).join('');
-      html+='<section class="col"><h2><span>'+hl(g.label,q)+'</span><em>'+gd+'/'+gAll.length+'</em></h2><div class="prog"><i style="width:'+pct+'%"></i></div>'+
-        (list||'<div class="empty" style="padding:6px 0">'+(st==='pend'&&gAll.length?'Nada pendente.':'Nenhuma tarefa.')+'</div>')+
+      html+='<section class="col" data-col="'+esc(g.key)+'"><h2><span>'+hl(g.label,q)+'</span><em>'+gd+'/'+gAll.length+'</em></h2><div class="prog"><i style="width:'+pct+'%"></i></div>'+
+        (list||'<div class="empty" style="padding:6px 0">'+(st==='pend'&&gAll.length?'Nada pendente.':arq?'Nada arquivado.':'Nenhuma tarefa.')+'</div>')+
         (gShow.length>lim?'<button class="more" data-more="'+esc(g.key)+'">Ver mais '+(gShow.length-lim)+'</button>':'')+
         '<form class="quick" data-group="'+esc(g.key)+'"><input type="text" maxlength="300" placeholder="+ Tarefa em '+esc(g.label)+'"></form></section>';
       g._html=true;
@@ -319,6 +339,71 @@ dialog h3{margin:0 0 12px;font-size:17px}
     try{var r=chk(await sb.from('hl_tarefas').insert(row).select().single());tarefas.set(r.id,r);fillSelects();render();return true;}
     catch(e){toast('Não consegui criar: '+e.message);return false;}
   }
+  // ---------- apagar direto, com 5 s para desfazer ----------
+  async function finalizeDel(id){
+    var t=pendingDel.get(id);if(t===undefined)return;clearTimeout(t);pendingDel.delete(id);
+    if(lastDel===id){lastDel=null;$('undo').classList.remove('on');}
+    try{chk(await sb.from('hl_tarefas').delete().eq('id',id));tarefas.delete(id);fillSelects();}
+    catch(e){toast('Não consegui apagar: '+e.message);}
+    render();
+  }
+  function softDelete(id){
+    if(!tarefas.has(id))return;
+    if(lastDel!=null&&lastDel!==id)finalizeDel(lastDel); // um desfazer por vez: o anterior vale
+    pendingDel.set(id,setTimeout(function(){finalizeDel(id);},5000));
+    lastDel=id;
+    var t=tarefas.get(id);$('undoTxt').textContent='Apagada: '+(t.titulo.length>40?t.titulo.slice(0,40)+'…':t.titulo);
+    $('undo').classList.add('on');render();
+  }
+  $('undoBtn').onclick=function(){
+    if(lastDel==null)return;var id=lastDel;clearTimeout(pendingDel.get(id));pendingDel.delete(id);lastDel=null;
+    $('undo').classList.remove('on');render();toast('Tarefa de volta.');
+  };
+  window.addEventListener('pagehide',function(){pendingDel.forEach(function(_,id){finalizeDel(id);});});
+
+  // ---------- arrastar e soltar: reordenar e mudar de projeto/pessoa ----------
+  var ind=document.createElement('div');ind.className='drop-ind';
+  function colGroup(col){return ($('board')._groups||[]).find(function(g){return g.key===col.dataset.col;});}
+  function dropTarget(col,y){
+    var items=Array.from(col.querySelectorAll('.task:not(.dragging)')).filter(function(el){return !el.classList.contains('done');});
+    for(var i=0;i<items.length;i++){var r=items[i].getBoundingClientRect();if(y<r.top+r.height/2)return {before:items[i],items:items,idx:i};}
+    return {before:null,items:items,idx:items.length};
+  }
+  $('board').addEventListener('dragstart',function(ev){
+    var el=ev.target.closest&&ev.target.closest('.task');if(!el)return;
+    dragId=+el.dataset.id;el.classList.add('dragging');
+    ev.dataTransfer.effectAllowed='move';ev.dataTransfer.setData('text/plain',String(dragId));
+  });
+  $('board').addEventListener('dragover',function(ev){
+    if(dragId==null)return;var col=ev.target.closest('.col');if(!col)return;
+    ev.preventDefault();ev.dataTransfer.dropEffect='move';
+    document.querySelectorAll('.col.drop').forEach(function(c){if(c!==col)c.classList.remove('drop');});col.classList.add('drop');
+    var d=dropTarget(col,ev.clientY);
+    if(d.before)d.before.parentNode.insertBefore(ind,d.before);
+    else{var last=d.items[d.items.length-1];if(last)last.parentNode.insertBefore(ind,last.nextSibling);else col.querySelector('.prog').after(ind);}
+  });
+  function endDrag(){
+    document.querySelectorAll('.col.drop').forEach(function(c){c.classList.remove('drop');});
+    document.querySelectorAll('.task.dragging').forEach(function(e){e.classList.remove('dragging');});
+    ind.remove();dragId=null;if(needRender){needRender=false;render();}
+  }
+  $('board').addEventListener('dragend',function(){endDrag();render();});
+  $('board').addEventListener('drop',function(ev){
+    if(dragId==null)return;var col=ev.target.closest('.col');if(!col)return;ev.preventDefault();
+    var id=dragId,t=tarefas.get(id),g=colGroup(col);if(!t||!g){endDrag();return;}
+    var d=dropTarget(col,ev.clientY);
+    var prev=d.idx>0?tarefas.get(+d.items[d.idx-1].dataset.id):null,next=d.before?tarefas.get(+d.before.dataset.id):null;
+    var po=prev&&prev.ordem!=null?prev.ordem:null,no=next&&next.ordem!=null?next.ordem:null,ordem;
+    if(po!=null&&no!=null)ordem=(po+no)/2;else if(po!=null)ordem=po+1000;else if(no!=null)ordem=no-1000;else ordem=t.ordem!=null?t.ordem:Date.now();
+    var patch={ordem:ordem},moved='';
+    if(view==='projeto'&&(t.projeto_id||null)!==(g.proj||null)){patch.projeto_id=g.proj||null;moved='Movida para '+g.label+'.';}
+    if(view==='pessoa'&&norm(t.responsavel)!==norm(g.resp)){patch.responsavel=g.resp||'';moved=g.resp?'Agora com '+g.resp+'.':'Agora sem responsável.';}
+    endDrag();
+    if(t.ordem===ordem&&!moved)return;
+    tarefas.set(id,Object.assign({},t,patch));render(); // mostra na hora; o banco confirma em seguida
+    save(id,patch,moved||null);
+  });
+
   $('addForm').onsubmit=async function(ev){
     ev.preventDefault();
     var titulo=cleanName($('aTitulo').value);if(!titulo)return;
@@ -333,6 +418,7 @@ dialog h3{margin:0 0 12px;font-size:17px}
   });
   $('board').addEventListener('click',function(ev){
     var m=ev.target.closest('[data-more]');if(m){expanded[m.dataset.more]=true;render();return;}
+    var d=ev.target.closest('[data-del]');if(d){softDelete(+d.dataset.del);return;}
     var b=ev.target.closest('[data-edit]');if(b)openEdit(+b.dataset.edit);
   });
   $('board').addEventListener('submit',async function(ev){
