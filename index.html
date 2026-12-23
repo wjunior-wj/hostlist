@@ -80,6 +80,9 @@ dialog h3{margin:0 0 12px;font-size:17px}
 .task:hover .del,.del:focus-visible{opacity:1}
 .del:hover{color:var(--late);background:var(--late-soft)}
 @media (hover:none){.del{opacity:.7}}
+.subh{font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin:10px 0 2px;display:flex;justify-content:space-between}
+.subh em{font-style:normal;font-weight:400}
+[data-sub=criadas] .task{opacity:.85}
 .task[draggable=true]{cursor:grab}
 .task.dragging{opacity:.4}
 .col.drop{outline:2px dashed var(--accent);outline-offset:2px}
@@ -143,6 +146,7 @@ dialog h3{margin:0 0 12px;font-size:17px}
       <label class="f">Responsável<input type="text" id="eResp" list="pessoasList" maxlength="80"></label>
       <label class="f">Prazo<input type="date" id="ePrazo"></label>
     </div>
+    <label class="f">Criada por<input type="text" id="eCriador" list="pessoasList" maxlength="80"></label>
     <div class="row2">
       <label class="f">Projeto<select id="eProj"></select></label>
       <label class="f">Situação<select id="eFeito"><option value="0">Pendente</option><option value="1">Feita</option></select></label>
@@ -169,7 +173,7 @@ dialog h3{margin:0 0 12px;font-size:17px}
   var NEW_PROJ='__novo__';
   var sb=window.supabase.createClient(SUPA_URL,SUPA_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
   var session=null,me='',tarefas=new Map(),projetos=new Map(),channel=null,editing=null,expanded={};
-  var pendingDel=new Map(),lastDel=null,dragId=null,needRender=false;
+  var pendingDel=new Map(),lastDel=null,dragId=null,needRender=false,meuNome='';
   var view=localStorage.getItem('hl_view')||'projeto';
   var $=function(id){return document.getElementById(id);};
 
@@ -210,9 +214,27 @@ dialog h3{margin:0 0 12px;font-size:17px}
     session=s;me=(s.user.email||'').toLowerCase();
     if(!okEmail(me)){await sb.auth.signOut();showLogin('O acesso é só para e-mails @'+DOMAIN+'.',true);return;}
     var o=$('authOv');if(o)o.remove();
-    $('userBox').innerHTML=esc(me)+' · <button class="link" id="logout">Sair</button>';
-    $('logout').onclick=function(){sb.auth.signOut().then(function(){location.reload();});};
+    meuNome=cleanName((s.user.user_metadata||{}).nome||'');
+    showUser();
     await loadAll();subscribe();
+    if(!meuNome)askName(true);
+  }
+  function showUser(){
+    $('userBox').innerHTML=(meuNome?'Você aparece como <b>'+esc(meuNome)+'</b> · <button class="link" id="chName">trocar</button> · ':'')+esc(me)+' · <button class="link" id="logout">Sair</button>';
+    $('logout').onclick=function(){sb.auth.signOut().then(function(){location.reload();});};
+    var c=$('chName');if(c)c.onclick=function(){askName(false);};
+  }
+  // nome com que a pessoa aparece em "criado por" (fica no perfil dela, vale em qualquer computador)
+  function askName(first){
+    var o=overlay('<h2>'+(first?'Como você aparece nas tarefas?':'Trocar seu nome')+'</h2><div class="msg">Este nome vai em "criado por" nas tarefas que você criar. Use o mesmo apelido que a equipe usa como responsável (ex.: WJ, Gatti, Natan).</div>'+
+      '<input type="text" id="nmIn" list="pessoasList" maxlength="80" value="'+esc(meuNome)+'" placeholder="Seu nome ou apelido"><button class="btn primary" id="nmGo" style="width:100%">Salvar</button>'+(first?'':'<button class="btn" id="nmNo" style="width:100%;margin-top:8px">Cancelar</button>')+'<div class="msg" id="nmMsg"></div>');
+    var go=async function(){var n=cleanName(o.querySelector('#nmIn').value),m=o.querySelector('#nmMsg');if(!n){m.className='msg e';m.textContent='Escreva um nome.';return;}
+      m.className='msg';m.textContent='Salvando…';
+      var r=await sb.auth.updateUser({data:{nome:n}});if(r.error){m.className='msg e';m.textContent='Não consegui salvar: '+r.error.message;return;}
+      await sb.auth.refreshSession();meuNome=n;o.remove();showUser();fillSelects();render();toast('Pronto: você aparece como '+n+'.');};
+    o.querySelector('#nmGo').onclick=go;o.querySelector('#nmIn').onkeydown=function(ev){if(ev.key==='Enter')go();};
+    var no=o.querySelector('#nmNo');if(no)no.onclick=function(){o.remove();};
+    o.querySelector('#nmIn').focus();
   }
 
   // ---------- dados ----------
@@ -244,7 +266,8 @@ dialog h3{margin:0 0 12px;font-size:17px}
   document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible'&&session)loadAll();});
 
   function projList(){return Array.from(projetos.values()).filter(function(p){return !p.arquivado;}).sort(function(a,b){return a.ordem-b.ordem||a.nome.localeCompare(b.nome,'pt');});}
-  function pessoas(){var s=new Map();tarefas.forEach(function(t){var n=cleanName(t.responsavel);if(n&&!s.has(norm(n)))s.set(norm(n),n);});
+  function pessoas(){var s=new Map();tarefas.forEach(function(t){[t.responsavel,t.criado_por_nome].forEach(function(x){var n=cleanName(x);if(n&&!s.has(norm(n)))s.set(norm(n),n);});});
+    if(meuNome&&!s.has(norm(meuNome)))s.set(norm(meuNome),meuNome);
     return Array.from(s.values()).sort(function(a,b){return a.localeCompare(b,'pt');});}
   function projOptions(sel,withNone){
     return (withNone?'<option value="">Sem projeto</option>':'')+projList().map(function(p){return '<option value="'+p.id+'"'+(String(sel)===String(p.id)?' selected':'')+'>'+esc(p.nome)+'</option>';}).join('')+'<option value="'+NEW_PROJ+'">+ Novo projeto…</option>';
@@ -278,10 +301,17 @@ dialog h3{margin:0 0 12px;font-size:17px}
     var oa=a.ordem==null?Infinity:a.ordem,ob=b.ordem==null?Infinity:b.ordem;if(oa!==ob)return oa<ob?-1:1;
     return a.id-b.id;
   }
-  function taskHtml(t,q){
-    var p=projetos.get(t.projeto_id),chips='';
-    if(view==='pessoa')chips+=p?'<span class="chip">'+hl(p.nome,q)+'</span>':'';
-    else chips+=t.responsavel?'<span class="chip">'+hl(t.responsavel,q)+'</span>':'<span class="chip">sem responsável</span>';
+  // ctx: null (por projeto) | {k: pessoa normalizada, sub: 'resp' | 'criadas'} (por pessoa)
+  function taskHtml(t,q,ctx){
+    var p=projetos.get(t.projeto_id),chips='',cr=cleanName(t.criado_por_nome);
+    if(view==='pessoa'){
+      chips+=p?'<span class="chip">'+hl(p.nome,q)+'</span>':'';
+      if(ctx&&ctx.sub==='criadas')chips+='<span class="chip">→ '+(t.responsavel?hl(t.responsavel,q):'sem responsável')+'</span>';
+      else if(cr&&ctx&&norm(cr)!==ctx.k)chips+='<span class="chip">pedida por '+hl(cr,q)+'</span>';
+    }else{
+      chips+=t.responsavel?'<span class="chip">'+hl(t.responsavel,q)+'</span>':'<span class="chip">sem responsável</span>';
+      if(cr)chips+='<span class="chip">criada por '+hl(cr,q)+'</span>';
+    }
     if(t.prazo)chips+='<span class="chip'+(isLate(t)?' late':isSoon(t)?' soon':'')+'">'+(isLate(t)?'atrasada · ':'')+esc(fmtPrazo(t.prazo))+'</span>';
     if(t.feito&&t.feito_por)chips+='<span class="chip">feita por '+esc(who(t.feito_por))+'</span>';
     return '<div class="task'+(t.feito?' done':'')+'" draggable="true" data-id="'+t.id+'"><input type="checkbox" class="chk" data-id="'+t.id+'"'+(t.feito?' checked':'')+' aria-label="Marcar como feita">'+
@@ -295,9 +325,9 @@ dialog h3{margin:0 0 12px;font-size:17px}
     var arq=st==='arquivo';
     var all=Array.from(tarefas.values()).filter(function(t){return !pendingDel.has(t.id)&&isArchived(t)===arq;});
     var base=all.filter(function(t){
-      if(fpe==='none'?cleanName(t.responsavel):fpe&&norm(t.responsavel)!==fpe)return false;
+      if(fpe==='none'?cleanName(t.responsavel):fpe&&norm(t.responsavel)!==fpe&&norm(t.criado_por_nome)!==fpe)return false;
       if(fpr==='none'?t.projeto_id:fpr&&String(t.projeto_id)!==fpr)return false;
-      if(q){var p=projetos.get(t.projeto_id);if(norm([t.titulo,t.detalhe,t.responsavel,p?p.nome:''].join(' ')).indexOf(q)<0)return false;}
+      if(q){var p=projetos.get(t.projeto_id);if(norm([t.titulo,t.detalhe,t.responsavel,t.criado_por_nome,p?p.nome:''].join(' ')).indexOf(q)<0)return false;}
       return true;
     });
     var tot=base.length,done=base.filter(function(t){return t.feito;}).length,late=base.filter(isLate).length;
@@ -309,22 +339,32 @@ dialog h3{margin:0 0 12px;font-size:17px}
       projList().forEach(function(p){groups.push({key:'p'+p.id,label:p.nome,proj:p.id,match:function(t){return t.projeto_id===p.id;}});});
       groups.push({key:'p0',label:'Sem projeto',proj:null,match:function(t){return !t.projeto_id||!projetos.has(t.projeto_id)||projetos.get(t.projeto_id).arquivado;}});
     }else{
-      pessoas().forEach(function(n){var k=norm(n);groups.push({key:'u'+k,label:n,resp:n,match:function(t){return norm(t.responsavel)===k;}});});
+      pessoas().forEach(function(n){var k=norm(n);groups.push({key:'u'+k,label:n,resp:n,k:k,match:function(t){return norm(t.responsavel)===k;},
+        criou:function(t){return norm(t.criado_por_nome)===k&&norm(t.responsavel)!==k;}});});
       groups.push({key:'u0',label:'Sem responsável',resp:'',match:function(t){return !cleanName(t.responsavel);}});
     }
     var html='';
     groups.forEach(function(g){
       var gAll=base.filter(g.match),gShow=shown.filter(g.match).sort(sortTasks);
-      if(!gAll.length&&(g.key==='p0'||g.key==='u0'))return;
-      if(!gShow.length&&(q||fpe||fpr))return;
-      if(view==='pessoa'&&!gAll.length)return;
+      var cAll=g.criou?base.filter(g.criou):[],cShow=g.criou?shown.filter(g.criou).sort(sortTasks):[];
+      if(!gAll.length&&!cAll.length&&(g.key==='p0'||g.key==='u0'||view==='pessoa'))return;
+      if(!gShow.length&&!cShow.length&&(q||fpe||fpr))return;
       var gd=gAll.filter(function(t){return t.feito;}).length,pct=gAll.length?Math.round(gd*100/gAll.length):0;
-      var lim=expanded[g.key]?1e9:12,list=gShow.slice(0,lim).map(function(t){return taskHtml(t,q);}).join('');
+      var ctx=view==='pessoa'?{k:g.k,sub:'resp'}:null;
+      var lim=expanded[g.key]?1e9:12,list=gShow.slice(0,lim).map(function(t){return taskHtml(t,q,ctx);}).join('');
+      var vazio='<div class="empty" style="padding:6px 0">'+(st==='pend'&&gAll.length?'Nada pendente.':arq?'Nada arquivado.':'Nenhuma tarefa.')+'</div>';
+      var sub=view==='pessoa'&&g.criou;
       html+='<section class="col" data-col="'+esc(g.key)+'"><h2><span>'+hl(g.label,q)+'</span><em>'+gd+'/'+gAll.length+'</em></h2><div class="prog"><i style="width:'+pct+'%"></i></div>'+
-        (list||'<div class="empty" style="padding:6px 0">'+(st==='pend'&&gAll.length?'Nada pendente.':arq?'Nada arquivado.':'Nenhuma tarefa.')+'</div>')+
+        (sub?'<div class="subh">Responsável</div>':'')+
+        '<div data-sub="resp">'+(list||vazio)+'</div>'+
         (gShow.length>lim?'<button class="more" data-more="'+esc(g.key)+'">Ver mais '+(gShow.length-lim)+'</button>':'')+
-        '<form class="quick" data-group="'+esc(g.key)+'"><input type="text" maxlength="300" placeholder="+ Tarefa em '+esc(g.label)+'"></form></section>';
-      g._html=true;
+        '<form class="quick" data-group="'+esc(g.key)+'"><input type="text" maxlength="300" placeholder="+ Tarefa '+(view==='pessoa'?'para ':'em ')+esc(g.label)+'"></form>';
+      if(sub&&cShow.length){
+        var ck=g.key+'#c',cl=expanded[ck]?1e9:8;
+        html+='<div class="subh">Pediu para outros <em>'+cShow.length+'</em></div><div data-sub="criadas">'+cShow.slice(0,cl).map(function(t){return taskHtml(t,q,{k:g.k,sub:'criadas'});}).join('')+'</div>'+
+          (cShow.length>cl?'<button class="more" data-more="'+esc(ck)+'">Ver mais '+(cShow.length-cl)+'</button>':'');
+      }
+      html+='</section>';
     });
     $('board').innerHTML=html||'<div class="empty">'+(tarefas.size?'Nada encontrado com esses filtros.':'Nenhuma tarefa ainda. Use o campo "Nova tarefa…" acima para começar.')+'</div>';
     $('board')._groups=groups;
@@ -365,7 +405,7 @@ dialog h3{margin:0 0 12px;font-size:17px}
   var ind=document.createElement('div');ind.className='drop-ind';
   function colGroup(col){return ($('board')._groups||[]).find(function(g){return g.key===col.dataset.col;});}
   function dropTarget(col,y){
-    var items=Array.from(col.querySelectorAll('.task:not(.dragging)')).filter(function(el){return !el.classList.contains('done');});
+    var items=Array.from(col.querySelectorAll('[data-sub=resp] .task:not(.dragging)')).filter(function(el){return !el.classList.contains('done');});
     for(var i=0;i<items.length;i++){var r=items[i].getBoundingClientRect();if(y<r.top+r.height/2)return {before:items[i],items:items,idx:i};}
     return {before:null,items:items,idx:items.length};
   }
@@ -380,7 +420,7 @@ dialog h3{margin:0 0 12px;font-size:17px}
     document.querySelectorAll('.col.drop').forEach(function(c){if(c!==col)c.classList.remove('drop');});col.classList.add('drop');
     var d=dropTarget(col,ev.clientY);
     if(d.before)d.before.parentNode.insertBefore(ind,d.before);
-    else{var last=d.items[d.items.length-1];if(last)last.parentNode.insertBefore(ind,last.nextSibling);else col.querySelector('.prog').after(ind);}
+    else{var last=d.items[d.items.length-1];if(last)last.parentNode.insertBefore(ind,last.nextSibling);else col.querySelector('[data-sub=resp]').prepend(ind);}
   });
   function endDrag(){
     document.querySelectorAll('.col.drop').forEach(function(c){c.classList.remove('drop');});
@@ -408,7 +448,7 @@ dialog h3{margin:0 0 12px;font-size:17px}
     ev.preventDefault();
     var titulo=cleanName($('aTitulo').value);if(!titulo)return;
     var proj=await pickProject($('aProj'));if($('aProj').value===NEW_PROJ)return;
-    var ok=await create({titulo:titulo,responsavel:cleanName($('aResp').value),projeto_id:proj,prazo:$('aPrazo').value||null});
+    var ok=await create({titulo:titulo,responsavel:cleanName($('aResp').value),projeto_id:proj,prazo:$('aPrazo').value||null,criado_por_nome:meuNome});
     if(ok){$('aTitulo').value='';$('aPrazo').value='';$('aTitulo').focus();toast('Tarefa adicionada.');}
   };
   $('aProj').onchange=function(){if(this.value===NEW_PROJ)pickProject(this);};
@@ -425,17 +465,17 @@ dialog h3{margin:0 0 12px;font-size:17px}
     var f=ev.target.closest('.quick');if(!f)return;ev.preventDefault();
     var inp=f.querySelector('input'),titulo=cleanName(inp.value);if(!titulo)return;
     var g=($('board')._groups||[]).find(function(x){return x.key===f.dataset.group;});if(!g)return;
-    var row={titulo:titulo};
+    var row={titulo:titulo,criado_por_nome:meuNome};
     if(view==='projeto')row.projeto_id=g.proj;else row.responsavel=g.resp;
     if(await create(row)){toast('Tarefa adicionada.');var again=document.querySelector('.quick[data-group="'+CSS.escape(g.key)+'"] input');if(again)again.focus();}
   });
 
   function openEdit(id){
     var t=tarefas.get(id);if(!t)return;editing=id;
-    $('eTitulo').value=t.titulo;$('eDetalhe').value=t.detalhe||'';$('eResp').value=t.responsavel||'';$('ePrazo').value=t.prazo||'';
+    $('eTitulo').value=t.titulo;$('eDetalhe').value=t.detalhe||'';$('eResp').value=t.responsavel||'';$('ePrazo').value=t.prazo||'';$('eCriador').value=t.criado_por_nome||'';
     $('eProj').innerHTML=projOptions(t.projeto_id||'',true);$('eProj').value=t.projeto_id?String(t.projeto_id):'';
     $('eFeito').value=t.feito?'1':'0';
-    $('eHist').innerHTML='Criada por '+esc(who(t.criado_por))+' em '+esc(fmtWhen(t.criado_em))+
+    $('eHist').innerHTML='Registrada por '+esc(who(t.criado_por))+' em '+esc(fmtWhen(t.criado_em))+
       (t.atualizado_por?'<br>Última mudança: '+esc(who(t.atualizado_por))+' em '+esc(fmtWhen(t.atualizado_em)):'')+
       (t.feito?'<br>Feita por '+esc(who(t.feito_por))+' em '+esc(fmtWhen(t.feito_em)):'');
     $('dlg').showModal();
@@ -446,7 +486,7 @@ dialog h3{margin:0 0 12px;font-size:17px}
     var id=editing;editing=null;
     var titulo=cleanName($('eTitulo').value);if(!titulo){toast('A tarefa precisa de um nome.');return;}
     var proj=$('eProj').value===NEW_PROJ?null:($('eProj').value?+$('eProj').value:null);
-    await save(id,{titulo:titulo,detalhe:$('eDetalhe').value.trim(),responsavel:cleanName($('eResp').value),prazo:$('ePrazo').value||null,projeto_id:proj,feito:$('eFeito').value==='1'},'Tarefa salva.');
+    await save(id,{titulo:titulo,detalhe:$('eDetalhe').value.trim(),responsavel:cleanName($('eResp').value),criado_por_nome:cleanName($('eCriador').value),prazo:$('ePrazo').value||null,projeto_id:proj,feito:$('eFeito').value==='1'},'Tarefa salva.');
     fillSelects();
   });
   $('eDel').onclick=async function(){
