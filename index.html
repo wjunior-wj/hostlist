@@ -572,6 +572,8 @@ body.foco #focoBack{display:inline}
       var cAll=g.criou?base.filter(g.criou):[],cShow=g.criou?shown.filter(g.criou).sort(byProj):[];
       if(!gAll.length&&!cAll.length&&(g.key==='p0'||g.key==='u0'||view==='pessoa'))return;
       if(!gShow.length&&!cShow.length&&(q||fpe||fpr))return;
+      // por pessoa: sem atribuição pendente, sem card (quem só pediu para outros também some; busca, filtro de pessoa, Todas/Feitas/Arquivadas e modo reunião continuam mostrando)
+      if(view==='pessoa'&&!FOCO&&!q&&!fpe&&['pend','atras','imp'].indexOf(st)>=0&&!gAll.some(function(t){return !t.feito;}))return;
       var gd=gAll.filter(function(t){return t.feito;}).length,pct=gAll.length?Math.round(gd*100/gAll.length):0;
       var ctx=view==='pessoa'?{k:g.k,sub:'resp'}:null;
       var lim=FOCO||expanded[g.key]?1e9:12,list=comSeparadores(gShow.slice(0,lim),gShow,ctx);
