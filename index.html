@@ -889,8 +889,7 @@ body.foco #focoBack{display:inline}
     var g=($('board')._groups||[]).find(function(x){return x.key===f.dataset.group;});if(!g)return;
     var row={titulo:titulo,criado_por_nome:meuNome};
     if(view==='projeto'){row.projeto_id=g.proj;row.subproduto_id=g.sp||null;row.responsavel=meuNome;}else row.responsavel=g.resp; // sem responsável, fica com quem criou
-    if($('status').value==='hoje')row.prazo=hojeISO();else if($('fAte').value||$('fDe').value)row.prazo=$('fAte').value||$('fDe').value; // senão a tarefa nova sumiria da vista
-    if(await create(row)){toast('Tarefa adicionada'+(row.prazo?' com prazo '+parseDate(row.prazo).toLocaleDateString('pt-BR'):'')+'.');var again=document.querySelector('.quick[data-group="'+CSS.escape(g.key)+'"] input');if(again)again.focus();}
+    if(await create(row)){toast($('status').value==='hoje'||$('fAte').value||$('fDe').value?'Tarefa adicionada sem prazo (oculta pelo filtro de data).':'Tarefa adicionada.');var again=document.querySelector('.quick[data-group="'+CSS.escape(g.key)+'"] input');if(again)again.focus();}
   });
 
   function openEdit(id){
