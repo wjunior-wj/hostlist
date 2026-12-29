@@ -123,6 +123,10 @@ button.meetb{cursor:pointer}
 #encList h4{margin:16px 0 2px;font-size:13.5px;color:var(--accent)}
 #encList h4:first-child{margin-top:4px}
 .et{padding:7px 0;border-top:1px solid var(--line)}
+.hl{margin-top:8px}
+.hl b{color:var(--ink);font-weight:600}
+.hl ol{list-style:none;margin:4px 0 0;padding:0;max-height:180px;overflow:auto}
+.hl li{padding:4px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
 .vazios{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .vazios>small{color:var(--muted);font-size:12.5px;margin-right:2px}
 .vz{display:inline-flex;align-items:center;max-width:100%;border:1px solid var(--line);background:var(--surface);border-radius:20px;color:var(--muted);font-size:13px}
@@ -289,6 +293,7 @@ body.foco #focoBack{display:inline}
       <button class="btn danger" type="button" id="eDel">Excluir</button>
     </div>
     <div class="hist" id="eHist"></div>
+    <div class="hist hl" id="eLog"></div>
   </form>
 </dialog>
 
@@ -515,13 +520,17 @@ body.foco #focoBack{display:inline}
         if(t.criado_por_nome)m.push('criada por '+hl(t.criado_por_nome,q)+(t.criado_em?' em '+dia(t.criado_em):''));
         if(t.prazo)m.push('prazo '+parseDate(t.prazo).toLocaleDateString('pt-BR'));
         m.push(t.feito?'feita por '+esc(who(t.feito_por))+(t.feito_em?' em '+dia(t.feito_em):''):'<b>pendente</b>');
-        return '<div class="et"><div class="ti">'+(t.importante?'★ ':'')+hl(t.titulo,q)+'</div>'+(t.detalhe?'<div class="de">'+hl(t.detalhe,q)+'</div>':'')+'<div class="by" style="padding:0">'+m.join(' · ')+'</div></div>';
+        return '<div class="et"><div class="ti">'+(t.importante?'★ ':'')+hl(t.titulo,q)+'</div>'+(t.detalhe?'<div class="de">'+hl(t.detalhe,q)+'</div>':'')+'<div class="by" style="padding:0">'+m.join(' · ')+' · <button type="button" class="link" style="font-size:inherit" data-log="'+t.id+'">Histórico</button></div></div>';
       }).join('');
     }).join('')||'<div class="empty">'+(q?'Nada encontrado.':'Este projeto não tem tarefas guardadas.')+'</div>';
   }
   function dia(iso){return new Date(iso).toLocaleDateString('pt-BR');}
   function consultar(pid){var p=projetos.get(pid);if(!p)return;encId=pid;$('encQ').value='';
     $('encTit').innerHTML=esc(p.nome)+'<small>Projeto encerrado · só consulta</small>';encLista();$('encDlg').showModal();$('encList').scrollTop=0;}
+  $('encList').addEventListener('click',function(ev){
+    var b=ev.target.closest('[data-log]');if(!b)return;var et=b.closest('.et'),x=et.querySelector('.hl');if(x){x.remove();return;}
+    x=document.createElement('div');x.className='hist hl';et.appendChild(x);carregaLog(+b.dataset.log,x,function(){return x.isConnected;});
+  });
   $('encQ').oninput=encLista;$('encFechar').onclick=function(){$('encDlg').close();};$('encReabrir').onclick=function(){reabrir(encId);};
   $('board').addEventListener('click',function(ev){
     var b=ev.target.closest('[data-encerra],[data-enctog],[data-encver],[data-encreabre]');if(!b)return;var d=b.dataset;
@@ -880,7 +889,25 @@ body.foco #focoBack{display:inline}
       (t.atualizado_por?'<br>Última mudança: '+esc(who(t.atualizado_por))+' em '+esc(fmtWhen(t.atualizado_em)):'')+
       (t.feito?'<br>Feita por '+esc(who(t.feito_por))+' em '+esc(fmtWhen(t.feito_em)):'')+
       (t.importante?'<br>★ Importante, marcada por '+esc(who(t.importante_por))+' em '+esc(fmtWhen(t.importante_em)):'');
-    $('dlg').showModal();
+    $('dlg').showModal();carregaLog(id,$('eLog'),function(){return editing===id;});
+  }
+  // ---------- histórico: escrito pelo banco a cada alteração (desde 29/12/2026) ----------
+  function logTexto(m){
+    var o=[],nomes={titulo:'o título',responsavel:'o responsável',criado_por_nome:'quem criou',prazo:'o prazo',projeto:'o projeto',subproduto:'o subproduto'};
+    function v(k,x){if(x==null||x==='')return k==='projeto'?'Sem projeto':k==='subproduto'?'Geral':k==='responsavel'?'sem responsável':k==='prazo'?'sem prazo':'vazio';return k==='prazo'?parseDate(x).toLocaleDateString('pt-BR'):String(x);}
+    if(m.feito)o.push(m.feito[1]?'marcou como feita':'reabriu a tarefa');
+    if(m.importante)o.push(m.importante[1]?'marcou como importante ★':'tirou a marca de importante');
+    Object.keys(nomes).forEach(function(k){if(m[k])o.push('mudou '+nomes[k]+' de <b>'+esc(v(k,m[k][0]))+'</b> para <b>'+esc(v(k,m[k][1]))+'</b>');});
+    if(m.detalhe)o.push('mudou as notas. Antes: <b>'+esc(v('detalhe',m.detalhe[0]))+'</b> · Depois: <b>'+esc(v('detalhe',m.detalhe[1]))+'</b>');
+    return o.join('; ');
+  }
+  async function carregaLog(id,el,vale){
+    el.textContent='Carregando histórico…';
+    try{
+      var l=chk(await sb.from('hl_tarefas_historico').select('*').eq('tarefa_id',id).order('id',{ascending:false}).limit(200));
+      if(!vale())return;
+      el.innerHTML='<b>Histórico</b>'+(l.length?'<ol>'+l.map(function(h){return '<li>'+esc(h.por_nome||who(h.por))+' '+logTexto(h.mudancas)+' · '+esc(new Date(h.em).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}))+'</li>';}).join('')+'</ol>':'<br>Nenhuma alteração registrada (o registro começou em 29/12/2026).');
+    }catch(e){if(vale())el.textContent='Não consegui carregar o histórico: '+e.message;}
   }
   $('eProj').onchange=async function(){if(this.value===NEW_PROJ)await pickProject(this);fillSubSelect($('eSub'),selProj(this.value),null);};
   $('eSub').onchange=function(){if(this.value===NEW_SUB)pickSub(this,selProj($('eProj').value));};
