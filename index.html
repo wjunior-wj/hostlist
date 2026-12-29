@@ -261,7 +261,7 @@ body.foco #focoBack{display:inline}
 <main class="wrap">
   <form class="add" id="addForm" autocomplete="off">
     <input class="t" type="text" id="aTitulo" placeholder="Nova tarefa…" maxlength="300" required>
-    <input type="text" id="aResp" placeholder="Responsável" list="pessoasList" maxlength="80">
+    <input type="text" id="aResp" placeholder="Responsável (ou você)" list="pessoasList" maxlength="80">
     <select id="aProj"></select>
     <select id="aSub" title="Subproduto"></select>
     <input type="date" id="aPrazo" title="Prazo">
@@ -862,7 +862,7 @@ body.foco #focoBack{display:inline}
     var titulo=cleanName($('aTitulo').value);if(!titulo)return;
     var proj=await pickProject($('aProj'));if($('aProj').value===NEW_PROJ)return;
     var sub=proj?await pickSub($('aSub'),proj):null;
-    var ok=await create({titulo:titulo,responsavel:cleanName($('aResp').value),projeto_id:proj,subproduto_id:sub,prazo:$('aPrazo').value||null,criado_por_nome:meuNome});
+    var ok=await create({titulo:titulo,responsavel:cleanName($('aResp').value)||meuNome,projeto_id:proj,subproduto_id:sub,prazo:$('aPrazo').value||null,criado_por_nome:meuNome});
     if(ok){$('aTitulo').value='';$('aPrazo').value='';$('aTitulo').focus();toast('Tarefa adicionada.');}
   };
   $('aProj').onchange=async function(){if(this.value===NEW_PROJ)await pickProject(this);fillSubSelect($('aSub'),selProj(this.value),null);};
@@ -888,7 +888,7 @@ body.foco #focoBack{display:inline}
     var inp=f.querySelector('input'),titulo=cleanName(inp.value);if(!titulo)return;
     var g=($('board')._groups||[]).find(function(x){return x.key===f.dataset.group;});if(!g)return;
     var row={titulo:titulo,criado_por_nome:meuNome};
-    if(view==='projeto'){row.projeto_id=g.proj;row.subproduto_id=g.sp||null;}else row.responsavel=g.resp;
+    if(view==='projeto'){row.projeto_id=g.proj;row.subproduto_id=g.sp||null;row.responsavel=meuNome;}else row.responsavel=g.resp; // sem responsável, fica com quem criou
     if($('status').value==='hoje')row.prazo=hojeISO();else if($('fAte').value||$('fDe').value)row.prazo=$('fAte').value||$('fDe').value; // senão a tarefa nova sumiria da vista
     if(await create(row)){toast('Tarefa adicionada'+(row.prazo?' com prazo '+parseDate(row.prazo).toLocaleDateString('pt-BR'):'')+'.');var again=document.querySelector('.quick[data-group="'+CSS.escape(g.key)+'"] input');if(again)again.focus();}
   });
