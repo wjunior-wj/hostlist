@@ -109,6 +109,20 @@ dialog h3{margin:0 0 12px;font-size:17px}
 .col.ins-r{box-shadow:5px 0 0 -1px var(--accent)}
 .col.ins-t{box-shadow:0 -5px 0 -1px var(--accent)}
 .col.ins-b{box-shadow:0 5px 0 -1px var(--accent)}
+button.meetb{cursor:pointer}
+.enc{margin:26px 0 0;color:var(--muted);font-size:14px}
+.enc>button{background:none;border:0;padding:4px 0;color:inherit;cursor:pointer}
+.enc>button:hover{color:var(--ink)}
+.enc ul{list-style:none;margin:6px 0 0;padding:0}
+.enc li{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;padding:7px 0;border-top:1px solid var(--line)}
+.enc li b{color:var(--ink);font-weight:600}
+#encDlg{width:min(860px,94vw)}
+#encDlg h3 small{display:block;font-size:13px;font-weight:400;color:var(--muted);margin-top:2px}
+#encQ{width:100%}
+#encList{max-height:60vh;overflow:auto;margin:10px 0}
+#encList h4{margin:16px 0 2px;font-size:13.5px;color:var(--accent)}
+#encList h4:first-child{margin-top:4px}
+.et{padding:7px 0;border-top:1px solid var(--line)}
 .vazios{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .vazios>small{color:var(--muted);font-size:12.5px;margin-right:2px}
 .vz{display:inline-flex;align-items:center;max-width:100%;border:1px solid var(--line);background:var(--surface);border-radius:20px;color:var(--muted);font-size:13px}
@@ -244,6 +258,13 @@ body.foco #focoBack{display:inline}
 
 <datalist id="pessoasList"></datalist>
 
+<dialog id="encDlg">
+  <h3 id="encTit"></h3>
+  <input type="search" id="encQ" placeholder="Buscar nas tarefas deste projeto…" aria-label="Buscar nas tarefas deste projeto">
+  <div id="encList"></div>
+  <div class="foot"><button type="button" class="btn" id="encReabrir">Reabrir projeto</button><span class="spacer"></span><button type="button" class="btn primary" id="encFechar">Fechar</button></div>
+</dialog>
+
 <dialog id="dlg">
   <form method="dialog" id="editForm">
     <h3>Editar tarefa</h3>
@@ -283,7 +304,7 @@ body.foco #focoBack{display:inline}
   var NEW_PROJ='__novo__',NEW_SUB='__novosub__';
   var sb=window.supabase.createClient(SUPA_URL,SUPA_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
   var session=null,me='',tarefas=new Map(),projetos=new Map(),channel=null,editing=null,expanded={};
-  var pendingDel=new Map(),lastDel=null,dragId=null,dragSub=null,abertos=new Set(),needRender=false,meuNome='',subprodutos=new Map();
+  var pendingDel=new Map(),lastDel=null,dragId=null,dragSub=null,encAberto=false,encId=null,abertos=new Set(),needRender=false,meuNome='',subprodutos=new Map();
   var fechados=new Set();try{fechados=new Set(JSON.parse(localStorage.getItem('hl_fechados')||'[]'));}catch(e){}
   var view=localStorage.getItem('hl_view')||'projeto';
   // modo reunião: ?foco=sp-<id> (subproduto) | ger-<projeto> (Geral) | proj-<projeto> | pes-<pessoa>
@@ -454,6 +475,59 @@ body.foco #focoBack{display:inline}
     $('fPessoa').value=pe;
     $('pessoasList').innerHTML=ps.map(function(n){return '<option value="'+esc(n)+'">';}).join('');
   }
+  // ---------- projetos encerrados: saem das telas, nada é apagado ----------
+  function encerrado(pid){var p=projetos.get(pid);return !!(p&&p.arquivado);}
+  function tarefasDe(pid){return Array.from(tarefas.values()).filter(function(t){return t.projeto_id===pid;});}
+  function pendDe(pid){return tarefasDe(pid).filter(function(t){return !t.feito;}).length;}
+  function encerradosHtml(){
+    var l=Array.from(projetos.values()).filter(function(p){return p.arquivado;}).sort(function(a,b){return a.nome.localeCompare(b.nome,'pt');});
+    if(!l.length)return '';
+    return '<div class="enc"><button type="button" data-enctog aria-expanded="'+encAberto+'">'+(encAberto?'▾':'▸')+' Projetos encerrados ('+l.length+')</button>'+(encAberto?'<ul>'+l.map(function(p){var n=tarefasDe(p.id).length;
+      return '<li><b>'+esc(p.nome)+'</b><span>'+n+(n===1?' tarefa':' tarefas')+'</span><button type="button" class="link" data-encver="'+p.id+'">Consultar</button><button type="button" class="link" data-encreabre="'+p.id+'">Reabrir</button></li>';}).join('')+'</ul>':'')+'</div>';
+  }
+  async function encerrar(pid){
+    var p=projetos.get(pid);if(!p)return;
+    if(!confirm('Encerrar o projeto "'+p.nome+'"?\n\nEle sai das telas de toda a equipe. As tarefas ficam guardadas em "Projetos encerrados", no fim da aba Por projeto, e dá para reabrir.'))return;
+    try{
+      // confere no banco: alguém pode ter criado uma pendência agora há pouco
+      var pend=chk(await sb.from('hl_tarefas').select('id').eq('projeto_id',pid).eq('feito',false));
+      if(pend.length){await loadAll();toast('Não encerrei: o projeto tem '+pend.length+(pend.length===1?' pendência.':' pendências.'));return;}
+      chk(await sb.from('hl_projetos').update({arquivado:true}).eq('id',pid));
+      projetos.set(pid,Object.assign({},p,{arquivado:true}));fillSelects();render();toast('Projeto encerrado.');
+    }catch(e){toast('Não consegui encerrar: '+e.message);}
+  }
+  async function reabrir(pid){
+    var p=projetos.get(pid);if(!p)return;
+    try{chk(await sb.from('hl_projetos').update({arquivado:false}).eq('id',pid));
+      projetos.set(pid,Object.assign({},p,{arquivado:false}));$('encDlg').close();fillSelects();render();toast('Projeto reaberto.');}
+    catch(e){toast('Não consegui reabrir: '+e.message);}
+  }
+  function encLista(){
+    var q=norm($('encQ').value),gr=new Map();
+    tarefasDe(encId).forEach(function(t){
+      var s=t.subproduto_id&&subprodutos.get(t.subproduto_id),n=s?s.nome:'Geral';
+      if(q&&norm([t.titulo,t.detalhe,t.responsavel,t.criado_por_nome,n].join(' ')).indexOf(q)<0)return;
+      var k=s?s.id:0;if(!gr.has(k))gr.set(k,{n:n,o:s?s.ordem:-1,l:[]});gr.get(k).l.push(t);
+    });
+    $('encList').innerHTML=Array.from(gr.values()).sort(function(a,b){return a.o-b.o;}).map(function(g){
+      return '<h4>'+hl(g.n,q)+' · '+g.l.length+'</h4>'+g.l.sort(function(a,b){return String(a.feito_em||'').localeCompare(String(b.feito_em||''));}).map(function(t){
+        var m=[t.responsavel?'Responsável: '+hl(t.responsavel,q):'Sem responsável'];
+        if(t.criado_por_nome)m.push('criada por '+hl(t.criado_por_nome,q)+(t.criado_em?' em '+dia(t.criado_em):''));
+        if(t.prazo)m.push('prazo '+parseDate(t.prazo).toLocaleDateString('pt-BR'));
+        m.push(t.feito?'feita por '+esc(who(t.feito_por))+(t.feito_em?' em '+dia(t.feito_em):''):'<b>pendente</b>');
+        return '<div class="et"><div class="ti">'+(t.importante?'★ ':'')+hl(t.titulo,q)+'</div>'+(t.detalhe?'<div class="de">'+hl(t.detalhe,q)+'</div>':'')+'<div class="by" style="padding:0">'+m.join(' · ')+'</div></div>';
+      }).join('');
+    }).join('')||'<div class="empty">'+(q?'Nada encontrado.':'Este projeto não tem tarefas guardadas.')+'</div>';
+  }
+  function dia(iso){return new Date(iso).toLocaleDateString('pt-BR');}
+  function consultar(pid){var p=projetos.get(pid);if(!p)return;encId=pid;$('encQ').value='';
+    $('encTit').innerHTML=esc(p.nome)+'<small>Projeto encerrado · só consulta</small>';encLista();$('encDlg').showModal();$('encList').scrollTop=0;}
+  $('encQ').oninput=encLista;$('encFechar').onclick=function(){$('encDlg').close();};$('encReabrir').onclick=function(){reabrir(encId);};
+  $('board').addEventListener('click',function(ev){
+    var b=ev.target.closest('[data-encerra],[data-enctog],[data-encver],[data-encreabre]');if(!b)return;var d=b.dataset;
+    if(d.encerra)encerrar(+d.encerra);else if(d.encver)consultar(+d.encver);else if(d.encreabre)reabrir(+d.encreabre);else{encAberto=!encAberto;render();}
+  });
+
   async function pickProject(selectEl){
     if(selectEl.value!==NEW_PROJ)return selectEl.value?+selectEl.value:null;
     var nome=cleanName(prompt('Nome do novo projeto:')||'');
@@ -498,7 +572,7 @@ body.foco #focoBack{display:inline}
     if(dragId||dragSub){needRender=true;return;} // não redesenha no meio de um arraste
     var q=norm($('q').value),st=$('status').value,fpe=$('fPessoa').value,fpr=$('fProjeto').value;
     var arq=st==='arquivo',hoje=st==='hoje';
-    var all=Array.from(tarefas.values()).filter(function(t){return !pendingDel.has(t.id)&&isArchived(t)===arq;});
+    var all=Array.from(tarefas.values()).filter(function(t){return !pendingDel.has(t.id)&&isArchived(t)===arq&&!(t.feito&&encerrado(t.projeto_id));});
     if(FOCO)all=all.filter(focoMatch);
     var base=all.filter(function(t){
       if(fpe==='none'?cleanName(t.responsavel):fpe&&norm(t.responsavel)!==fpe&&norm(t.criado_por_nome)!==fpe)return false;
@@ -554,7 +628,7 @@ body.foco #focoBack{display:inline}
         groups.push(geral);
         var bd=bAll.filter(function(t){return t.feito;}).length,bp=bAll.length?Math.round(bd*100/bAll.length):0;
         var aberto=!!FOCO||filtrando||!fechados.has(b.key);
-        bh+='<div class="proj"><div class="projhw"><button type="button" class="projh"'+(FOCO?'':' data-tog="'+esc(b.key)+'"')+' data-col="'+esc(geral.key)+'" aria-expanded="'+aberto+'"><span class="caret">▾</span><span class="nm">'+hl(b.label,q)+'</span><em>'+(bAll.length-bd)+' pendentes · '+bd+'/'+bAll.length+' feitas'+(subs.length?' · '+subs.length+' subprodutos':'')+'</em><span class="bar2"><i style="width:'+bp+'%"></i></span></button>'+(FOCO||!b.proj?'':'<a class="meetb" href="'+esc(focoUrl('proj-'+b.proj))+'" target="_blank" rel="noopener" title="Abrir só este projeto numa guia nova, para reunião">⤢<span class="mtxt"> Reunião</span></a>')+'</div>';
+        bh+='<div class="proj"><div class="projhw"><button type="button" class="projh"'+(FOCO?'':' data-tog="'+esc(b.key)+'"')+' data-col="'+esc(geral.key)+'" aria-expanded="'+aberto+'"><span class="caret">▾</span><span class="nm">'+hl(b.label,q)+'</span><em>'+(bAll.length-bd)+' pendentes · '+bd+'/'+bAll.length+' feitas'+(subs.length?' · '+subs.length+' subprodutos':'')+'</em><span class="bar2"><i style="width:'+bp+'%"></i></span></button>'+(FOCO||!b.proj?'':'<a class="meetb" href="'+esc(focoUrl('proj-'+b.proj))+'" target="_blank" rel="noopener" title="Abrir só este projeto numa guia nova, para reunião">⤢<span class="mtxt"> Reunião</span></a>'+(pendDe(b.proj)?'':'<button type="button" class="meetb" data-encerra="'+b.proj+'" title="Sem pendências: encerrar e guardar este projeto">✓<span class="mtxt"> Encerrar</span></button>'))+'</div>';
         if(aberto){
           var vazios='',cards='',gA=bAll.filter(geral.match),gS=bShow.filter(geral.match).sort(sortTasks);
           if(subs.length&&!filtrando&&gA.length&&!gS.length&&!abertos.has(geral.key))vazios+=vazioHtml(geral,gA,null);
@@ -575,6 +649,7 @@ body.foco #focoBack{display:inline}
         bh+='</div>';
       });
       $('board').className='blocks';
+      if(!FOCO&&!filtrando)bh+=encerradosHtml();
       $('board').innerHTML=(FOCO?'':'')+(bh||'<div class="empty">'+(hoje&&!q&&!fpe&&!fpr?'Nada para hoje e nada atrasado.':tarefas.size?'Nada encontrado com esses filtros.':'Nenhuma tarefa ainda. Use o campo "Nova tarefa…" acima para começar.')+'</div>');
       $('board')._groups=groups;
       return;
